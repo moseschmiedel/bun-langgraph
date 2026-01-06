@@ -1,6 +1,8 @@
 import {
   AIMessage,
   FunctionMessage,
+  ChatMessage,
+  HumanMessage,
   type BaseMessage,
 } from "@langchain/core/messages";
 
@@ -96,16 +98,18 @@ export const ValidationNode = (
 ) => (
     state: typeof AgentState.State,
   ) => {
-    console.log("state:", state)
     const program = Effect.gen(function* () {
+      yield* Effect.logDebug("State: ", state)
       const safeValidationFn = Effect.gen(function* () {
-        const msg = state.messages.at(-1);
+        const msg = state.input
         yield* Effect.logDebug(`Validating message: ${msg}`)
         if (!msg) {
           yield* new MissingMessageError();
         }
         yield* Effect.logDebug("Run validation");
-        return yield* validationFunction(msg!)
+        const result = yield* validationFunction(new HumanMessage(msg))
+        yield* Effect.logDebug("Validation result: ", result)
+        return result
       });
 
       const validationResult = yield* Effect.either(safeValidationFn);
@@ -145,7 +149,7 @@ export const ValidationNode = (
       });
     });
 
-    return Effect.runSync(program.pipe(Logger.withMinimumLogLevel(LogLevel.Debug)));
+    return Effect.runSync(program.pipe(Logger.withMinimumLogLevel(LogLevel.Info)));
   };
 
 /**

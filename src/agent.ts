@@ -7,6 +7,7 @@ import { InvalidInputError, SystemSignalError } from "./utils/errors";
 import { Effect, Either, Logger, LogLevel, Option } from "effect";
 import { Terminal } from "@effect/platform"
 import { BunRuntime, BunTerminal } from "@effect/platform-bun";
+import { readLine } from "./utils/readline";
 
 // Node names as constants
 const CHECKER = "checker";
@@ -17,16 +18,14 @@ const ORDER_FORM = "order_form";
 const KEYWORDS: string[] = ["order", "pizza"]
 const KEYWORDS_STR = KEYWORDS.map(k => `'${k}'`).join(", ");
 function validatePizzaOrder(msg: BaseMessage) {
-  return Effect.sync(() => {
-    const msgContent = msg.content.toString().toLowerCase();
-    for (const keyword of KEYWORDS) {
-      if (!msgContent.includes(keyword)) {
-        return Effect.fail(new InvalidInputError({ reason: `Expected keyword '${keyword}' was not found. All of [${KEYWORDS_STR}] must occur at least once in your input!` }))
-      }
+  const msgContent = msg.content.toString().toLowerCase();
+  for (const keyword of KEYWORDS) {
+    if (!msgContent.includes(keyword)) {
+      return Effect.fail(new InvalidInputError({ reason: `Expected keyword '${keyword}' was not found. All of [${KEYWORDS_STR}] must occur at least once in your input!` }))
     }
+  }
 
-    return Effect.succeed({});
-  })
+  return Effect.succeed({});
 }
 
 
@@ -38,7 +37,7 @@ const program = Effect.gen(function* () {
 
   // Build the graph
   const graph = new StateGraph(AgentState)
-    .addNode(CHECKER, ValidationNode(validatePizzaOrder, { successNode: RETRIEVAL, errorNode: CHECKER}), { ends: [RETRIEVAL, CHECKER]})
+    .addNode(CHECKER, ValidationNode(validatePizzaOrder, { successNode: RETRIEVAL, errorNode: END}), { ends: [RETRIEVAL, END]})
     .addNode(RETRIEVAL, retrievalNode.invoke)
     .addNode(ORDER_FORM, orderNode.invoke)
     .addEdge(START, CHECKER)
@@ -80,43 +79,6 @@ const program = Effect.gen(function* () {
   Effect.catchAll((error) => Effect.logFatal(`An error occured: ${error}`))
 )
 
-/**
- * Reads a line from the terminal with the given prompt.
- * @param prompt The prompt to display to the user.
- * @returns The line read from the terminal. Excludes the newline character.
- */
-const readLine = (prompt: string) => Effect.gen(function* () {
-  const terminal = yield* Terminal.Terminal
-  yield* terminal.display(prompt)
-  let line = ""
-  const mailbox = yield* terminal.readInput
-
-  while (true) {
-    const message = yield* Effect.either(mailbox.take)
-    yield* Effect.logDebug(`Received message: ${JSON.stringify(message)}`)
-    if (Either.isRight(message)) {
-      const input = message.right
-      if (input.key.name === "c" && input.key.ctrl && !input.key.meta && !input.key.shift) {
-        return yield* new SystemSignalError({ signal: "SIGINT" })
-      } else
-      if (
-        (input.key.name === "d" && input.key.ctrl && !input.key.meta && !input.key.shift)
-        || (input.key.name === "return")
-      ) {
-        break
-      }
-    } else {
-      break
-    }
-
-    const token = message.right.input.pipe(Option.getOrElse(() => ""))
-    yield* terminal.display(token)
-    line += token
-  }
-
-  yield* terminal.display("\n")
-  return line
-})
 
 // Run the main function
 BunRuntime.runMain(

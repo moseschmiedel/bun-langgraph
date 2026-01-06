@@ -5,9 +5,11 @@ import {
 } from "@langchain/core/messages";
 
 import { AgentState } from "./state";
-import { END } from "@langchain/langgraph";
+import { Effect, Either, Logger, LogLevel } from "effect";
+import { Command, START, END, } from "@langchain/langgraph";
+import { InvalidInputError, MissingMessageError } from "./errors";
 
-export type Nodes = "entry" | "checker" | "order_form" | "retrieval" | "end";
+export type Nodes = typeof START | "checker" | "order_form" | "retrieval" | typeof END;
 
 export enum OrderSlots {
   PIZZA_NAME = "current_pizza_name",
@@ -18,40 +20,6 @@ export enum OrderSlots {
 const logger = {
   info: (message: string) => console.log(`[INFO] ${message}`),
 };
-
-export const CheckerNode = (keywords: string[] = ["order", "pizza"]) => ({
-  invoke: (state: typeof AgentState.State) => {
-    if (state.active_order) return state;
-
-    const _input = state.input.toLowerCase();
-    if (!keywords.every((keyword) => _input.includes(keyword))) {
-      state.messages.push(
-        new AIMessage(
-          "Invalid order. Please specify a pizza order. Try writing 'I want to order a pizza'.",
-        ),
-      );
-      return {
-        ...state,
-        message_is_valid: false,
-      };
-    } else {
-      return {
-        ...state,
-        active_order: true,
-        message_is_valid: true,
-      };
-    }
-  },
-  route: (state: typeof AgentState.State) => {
-    if (state.active_order) {
-      logger.info("Routing to retrieval node");
-      return "retrieval";
-    } else {
-      logger.info("Routing to end node");
-      return END;
-    }
-  },
-});
 
 /**
  * Collects the slots for the pizza order
@@ -123,40 +91,62 @@ export const OrderNode = () => ({
  * This node validates the last user message with a provided function
  */
 export const ValidationNode = (
-  validationFunction: (msg: BaseMessage) => boolean,
-  errorNode: Nodes = "end",
-  successNode: Nodes = "end",
-) => ({
-  invoke: (
+  validationFunction: (msg: BaseMessage) => Effect.Effect<{}, InvalidInputError | MissingMessageError>,
+  { errorNode, successNode }: { errorNode: Nodes, successNode: Nodes }
+) => (
     state: typeof AgentState.State,
-  ): Partial<typeof AgentState.State> => {
-    const msg = state.messages.at(-1);
+  ) => {
+    console.log("state:", state)
+    const program = Effect.gen(function* () {
+      const safeValidationFn = Effect.gen(function* () {
+        const msg = state.messages.at(-1);
+        yield* Effect.logDebug(`Validating message: ${msg}`)
+        if (!msg) {
+          yield* new MissingMessageError();
+        }
+        yield* Effect.logDebug("Run validation");
+        return yield* validationFunction(msg!)
+      });
 
-    if (!msg || !validationFunction(msg)) {
+      const validationResult = yield* Effect.either(safeValidationFn);
+
+      if (Either.isLeft(validationResult)) {
+        const error = validationResult.left;
+        if (error._tag === "MissingMessageError") {
+          yield* Effect.logDebug("Missing message")
+          state.messages.push(
+            new AIMessage({ content: "Empty message received. Please provide valid input." })
+          );
+        } else
+          if (error._tag === "InvalidInputError") {
+            yield* Effect.logDebug("Invalid input")
+            state.messages.push(
+              new AIMessage({ content: `Invalid input received: ${error.reason}` })
+            );
+          }
+
+        return new Command({
+          update: {
+              messages: state.messages,
+          },
+          goto: errorNode,
+        });
+      }
+
       state.messages.push(
-        new AIMessage({ content: "Invalid input. Please try again." }),
+        new AIMessage({ content: "Thank you for your input. Proceeding with the order." })
       );
-      return {
-        messages: state.messages,
-        ended: state.ended,
-        message_is_valid: false,
-      };
-    } else {
-      return {
-        messages: state.messages,
-        ended: state.ended,
-        message_is_valid: true,
-      };
-    }
-  },
-  route: (state: typeof AgentState.State): Nodes => {
-    if (state.message_is_valid) {
-      return successNode;
-    } else {
-      return errorNode;
-    }
-  },
-});
+
+      return new Command({
+        update: {
+          messages: state.messages,
+        },
+        goto: successNode,
+      });
+    });
+
+    return Effect.runSync(program.pipe(Logger.withMinimumLogLevel(LogLevel.Debug)));
+  };
 
 /**
  * This node extracts the information from user input

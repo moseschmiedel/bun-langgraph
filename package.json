@@ -1,19 +1,25 @@
 {
-  "name": "bun-langgraph",
-  "module": "index.ts",
-  "type": "module",
-  "private": true,
-  "devDependencies": {
-    "@types/bun": "latest"
-  },
-  "peerDependencies": {
-    "typescript": "^5"
-  },
-  "dependencies": {
-    "@langchain/core": "^1.1.0",
-    "@langchain/langgraph": "^1.0.2",
-    "@openrouter/ai-sdk-provider": "^1.0.0-beta.7",
-    "ai": "^6.0.0-beta.156",
-    "openai": "^6.9.1"
-  }
+    "name": "bun-langgraph",
+    "module": "index.ts",
+    "type": "module",
+    "private": true,
+    "scripts": {
+        "start": "bun run src/agent.ts"
+    },
+    "devDependencies": {
+        "@types/bun": "latest"
+    },
+    "peerDependencies": {
+        "typescript": "^5"
+    },
+    "dependencies": {
+        "@effect/platform": "^0.94.0",
+        "@effect/platform-bun": "^0.87.0",
+        "@langchain/core": "^1.1.0",
+        "@langchain/langgraph": "^1.0.2",
+        "@openrouter/ai-sdk-provider": "^1.0.0-beta.7",
+        "ai": "^6.0.0-beta.156",
+        "effect": "^3.19.13",
+        "openai": "^6.9.1"
+    }
 }
